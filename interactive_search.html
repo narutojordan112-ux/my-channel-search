@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV 檔案上傳與多選搜尋系統</title>
+    <style>
+        /* CSS 樣式與上次提供的大致相同，僅做微調 */
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f9; }
+        h1 { color: #333; text-align: center; }
+        #file-upload-section, #controls { background-color: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); margin-bottom: 20px; }
+        #controls { display: none; gap: 20px; flex-wrap: wrap; } /* 預設隱藏篩選區塊 */
+        .filter-group { flex: 1; min-width: 250px; }
+        .filter-group h3 { margin-top: 0; color: #555; border-bottom: 1px solid #eee; padding-bottom: 5px; }
+        .checkbox-list { max-height: 200px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; border-radius: 4px; background-color: #fafafa; }
+        .checkbox-list label { display: block; margin-bottom: 4px; cursor: pointer; }
+        .checkbox-list label:hover { background-color: #e9e9e9; }
+        #results-container { background-color: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); display: none; } /* 預設隱藏結果區塊 */
+        #results-count { font-weight: bold; margin-bottom: 15px; color: #007bff; }
+        #results-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        #results-table th, #results-table td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+        #results-table th { background-color: #007bff; color: white; }
+    </style>
+</head>
+<body>
+
+    <h1>通路/分行 多選搜尋系統 (CSV 上傳版)</h1>
+
+    <div id="file-upload-section">
+        <h2>步驟 1: 上傳您的通路名單 CSV 檔案</h2>
+        <input type="file" id="csvFile" accept=".csv" onchange="handleFileSelect()">
+        <p id="file-status" style="color: red;"></p>
+    </div>
+    
+    <div id="controls">
+        <h2>步驟 2: 選擇篩選條件</h2>
+        <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+            <div class="filter-group">
+                <h3>通路 (銀行)</h3>
+                <div class="checkbox-list" id="channel-list"></div>
+            </div>
+            <div class="filter-group">
+                <h3>地區 (縣市+區/鄉/鎮)</h3>
+                <div class="checkbox-list" id="area-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="results-container">
+        <h2>步驟 3: 篩選結果</h2>
+        <div id="results-count"></div>
+        <table id="results-table">
+            <thead>
+                <tr>
+                    <th>通路</th>
+                    <th>分行名稱</th>
+                    <th>地址</th>
+                </tr>
+            </thead>
+            <tbody id="results-body"></tbody>
+        </table>
+    </div>
+
+    <script>
+        let ALL_DATA = [];
+        const STATUS_TEXT = document.getElementById('file-status');
+        const CONTROLS = document.getElementById('controls');
+        const RESULTS_CONTAINER = document.getElementById('results-container');
+        const RESULTS_BODY = document.getElementById('results-body');
+        const RESULTS_COUNT = document.getElementById('results-count');
+
+        // --- 檔案處理與資料載入 ---
+
+        function handleFileSelect() {
+            const fileInput = document.getElementById('csvFile');
+            const file = fileInput.files[0];
+            
+            if (!file) {
+                STATUS_TEXT.textContent = "請選擇一個 CSV 檔案。";
+                CONTROLS.style.display = 'none';
+                RESULTS_CONTAINER.style.display = 'none';
+                return;
+            }
+
+            STATUS_TEXT.textContent = `正在載入檔案: ${file.name}...`;
+
+            // 使用 FileReader 讀取檔案內容
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    // 核心步驟：解析 CSV 內容
+                    const csvText = e.target.result;
+                    
+                    // 這是最簡單的 CSV 解析方式，假設 CSV 欄位順序為：通路,分行名稱,地址
+                    // 注意：此方法非常簡陋，無法處理 CSV 複雜情況 (如欄位內含逗號或換行)
+                    const lines = csvText.split('\n').filter(line => line.trim() !== '');
+                    
+                    // 根據您清理後的檔案結構，標頭為：通路,分行名稱,地址
+                    const headers = ['通路', '分行名稱', '地址']; 
+                    
+                    // 從第二行開始讀取資料行
+                    ALL_DATA = lines.map(line => {
+                        // 使用逗號分隔欄位，但要確保地址中沒有逗號
+                        // 這裡採用您的清理後資料結構假設，直接用逗號分隔
+                        const cols = line.split(','); 
+                        if (cols.length < 3) return null; // 確保有足夠欄位
+
+                        const address = cols[2].trim();
+                        // 提取地區 (城市+區/鄉/鎮) 的邏輯必須在 JavaScript 中實現
+                        const area = extractArea(address); 
+
+                        return {
+                            通路: cols[0].trim(),
+                            分行名稱: cols[1].trim(),
+                            地址: address,
+                            地區: area 
+                        };
+                    }).filter(item => item && item.通路 !== '通路' && item.地址.length > 0); // 過濾掉標題行和無效行
+
+                    if (ALL_DATA.length === 0) {
+                        STATUS_TEXT.textContent = "錯誤：檔案載入失敗或資料格式不正確，請確認檔案是以『通路,分行名稱,地址』的格式儲存，且無標題或多餘行。";
+                        CONTROLS.style.display = 'none';
+                        RESULTS_CONTAINER.style.display = 'none';
+                        return;
+                    }
+
+                    STATUS_TEXT.textContent = `檔案載入成功，共 ${ALL_DATA.length} 筆記錄。`;
+                    initializeFilters();
+
+                } catch (error) {
+                    STATUS_TEXT.textContent = `處理檔案時發生錯誤: ${error.message}`;
+                }
+            };
+
+            reader.onerror = function() {
+                STATUS_TEXT.textContent = "檔案讀取錯誤。";
+            };
+
+            reader.readAsText(file, 'UTF-8'); // 使用 UTF-8 編碼讀取中文
+        }
+
+        // --- 地區提取邏輯 (JavaScript 版) ---
+        
+        function extractArea(address) {
+            // 匹配 [XX市/XX縣][X區/X鄉/X鎮/X市] (e.g., 台北市中山區, 新北市板橋區)
+            const match = address.match(/(\S+[市縣])(\S+[區鄉鎮市])/);
+            if (match) {
+                return match[1] + match[2];
+            }
+            return null; // 如果找不到則返回 null
+        }
+
+        // --- 篩選器初始化與渲染 ---
+
+        function initializeFilters() {
+            const uniqueChannels = [...new Set(ALL_DATA.map(item => item['通路']))].sort();
+            const uniqueAreas = [...new Set(ALL_DATA.map(item => item['地區']))].filter(a => a).sort();
+
+            renderCheckboxes(uniqueChannels, 'channel-list', 'channel');
+            renderCheckboxes(uniqueAreas, 'area-list', 'area');
+            
+            CONTROLS.style.display = 'flex';
+            RESULTS_CONTAINER.style.display = 'block';
+            searchData(); // 初始顯示所有資料
+        }
+
+        function renderCheckboxes(items, containerId, name) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = '';
+            
+            if (items.length === 0) {
+                container.textContent = '無可用選項';
+                return;
+            }
+            
+            // 加入「全選/全不選」選項
+            const selectAllLabel = document.createElement('label');
+            selectAllLabel.innerHTML = `<input type="checkbox" id="selectAll_${name}" onclick="toggleAll('${name}', this.checked)"> <strong>全選/全不選</strong>`;
+            container.appendChild(selectAllLabel);
+
+            items.forEach(item => {
+                const label = document.createElement('label');
+                // 每個勾選框的 onchange 都觸發 searchData()
+                label.innerHTML = `<input type="checkbox" name="${name}" value="${item}" onchange="searchData()"> ${item}`;
+                container.appendChild(label);
+            });
+        }
+        
+        function toggleAll(name, checked) {
+            document.querySelectorAll(`input[name="${name}"]`).forEach(cb => {
+                cb.checked = checked;
+            });
+            searchData();
+        }
+
+        // --- 執行多選搜尋 ---
+
+        function searchData() {
+            // 取得所有選中的通路
+            const selectedChannels = Array.from(document.querySelectorAll('input[name="channel"]:checked')).map(cb => cb.value);
+
+            // 取得所有選中的地區
+            const selectedAreas = Array.from(document.querySelectorAll('input[name="area"]:checked')).map(cb => cb.value);
+
+            let filteredData = ALL_DATA;
+
+            // 1. 執行 通路 篩選
+            if (selectedChannels.length > 0) {
+                filteredData = filteredData.filter(item => selectedChannels.includes(item['通路']));
+            }
+
+            // 2. 執行 地區 篩選
+            if (selectedAreas.length > 0) {
+                filteredData = filteredData.filter(item => selectedAreas.includes(item['地區']));
+            }
+
+            renderResults(filteredData);
+        }
+
+        // --- 渲染結果表格 ---
+
+        function renderResults(data) {
+            RESULTS_BODY.innerHTML = '';
+            RESULTS_COUNT.textContent = `找到 ${data.length} 筆結果。`;
+
+            if (data.length === 0) {
+                RESULTS_BODY.innerHTML = '<tr><td colspan="3" style="text-align: center;">沒有找到符合所有條件的資料。</td></tr>';
+                return;
+            }
+
+            data.forEach(item => {
+                const row = RESULTS_BODY.insertRow();
+                row.insertCell().textContent = item['通路'];
+                row.insertCell().textContent = item['分行名稱'];
+                row.insertCell().textContent = item['地址'];
+            });
+        }
+    </script>
+</body>
+</html>
